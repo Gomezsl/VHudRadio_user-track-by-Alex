@@ -1,4 +1,18 @@
 // VHudRadio.cpp - Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so), v1 1.9.23-beta.
+// Alex-1.0.3-beta (2026-12-05, Daniel: Alex SOLO funciona bien y fluido,
+// con la rueda cicla): la prueba de aislamiento de Daniel fue completa (ni
+// corta: paso de musica y todo normal), asi que la teoria de archivos .m4a
+// que no abren queda debil — el disparo es de la rueda. Cambio: a la 12
+// por CAERadioTrackManager::RetuneRadio, la via del dial del juego: el hook
+// de RetuneRadio de Alex (0x740f4) es su camino disenado (StopRadio ANTES de
+// StartRadio(12), estatica propia al activar, radio_local_start directo),
+// mientras el hook de StartRadio (0x7356c) NO hace StopRadio ni arranca el
+// reproductor (depende del tick por cuadro). Solo la 12 y solo con Alex.
+// Ademas la linea del indice lleva los contadores del reproductor de Alex
+// (player+0x190 = aperturas de pista, +0xf0 = muestras decodificadas,
+// verificados en el binario 1.8.4): si el indice salta sin que suban, las
+// pistas fallan al abrir; si suben rapido con muestras cortas, el
+// reproductor las quema.
 // Alex-1.0.2-beta (2026-12-05, Daniel: la 1.0.1 suena igual de estatica):
 // BUG DE COMPUERTA — los bloqueos 0x22 miraban g_current == 12, pero
 // ApplyStation pone g_current DESPUES de DoStartRadio: durante
@@ -991,9 +1005,9 @@
 #include "stb_image.h"
 #include "icons_embedded.h"  // v2.29: PNGs incrustados en el .so (base64)
 
-MYMODCFG(net.hunter09.vhudradio, VHud Radio Wheel, Alex-1.0.2-beta, Hunter09)
+MYMODCFG(net.hunter09.vhudradio, VHud Radio Wheel, Alex-1.0.3-beta, Hunter09)
 NEEDGAME(com.rockstargames.gtasa)
-#define VHUDRADIO_VERSION "Alex-1.0.2-beta"
+#define VHUDRADIO_VERSION "Alex-1.0.3-beta"
 
 // ---- log: VHudRadioLog.txt junto al .ini (en VHudRadio/) ----
 static std::string g_logPath;
@@ -2376,8 +2390,19 @@ static int MixCurrentIdx() {
                     // cuanto tiempo). t=0 es el primer cambio registrado.
                     static auto s_mixStart = std::chrono::steady_clock::now();
                     long tMs = (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - s_mixStart).count();
-                    Log("Alex: indice=%d nombre=%s (lista %d) progreso nativo pos=%d len=%d t=%ldms",
-                        ai, anm ? anm : "?", (int)g_mixTracks.size(), posMs, lenMs, tMs);
+                    // Alex-1.0.3: contadores del reproductor de Alex, solo
+                    // lectura (verificados en el binario 1.8.4 con capstone):
+                    // player+0x190 (int) = aperturas de pista con exito
+                    // (meddec_open ok: ldr/add/str en 0x82c94/0x82cb0/0x82cb8,
+                    // solo tras abrir bien); player+0xf0 (64 bits) = muestras
+                    // decodificadas (ldr/add/str en 0x831a4/0x831a8/0x831ac).
+                    // Si el indice salta sin que suba opens, las pistas
+                    // fallan al abrir; si opens sube rapido con pocas
+                    // muestras, el reproductor las quema.
+                    int alexOpens = *(const int*)((const char*)player + 0x190);
+                    long long alexSamples = *(const long long*)((const char*)player + 0xf0);
+                    Log("Alex: indice=%d nombre=%s (lista %d) progreso nativo pos=%d len=%d t=%ldms opens=%d muestras=%lld",
+                        ai, anm ? anm : "?", (int)g_mixTracks.size(), posMs, lenMs, tMs, alexOpens, alexSamples);
                 }
                 return ai;
             }
@@ -4187,7 +4212,7 @@ static void DoStartRadio(int id) {
     // 13 (bug 1.9.8). Para otras emisoras no se toca nada.
     if (id == 12 && AlexDetect() && ut_stopRadio && g_trackManager) {
         ut_stopRadio(g_trackManager, nullptr, 0);
-        Log("Alex-1.0.2: StopRadio antes de StartRadio(12)");
+        Log("Alex-1.0.3: StopRadio antes de RetuneRadio(12)");
     }
     // v2.59 modo 2: por CAudioEngine::StartRadio (ya resolvia en el arranque
     // y es el respaldo del modo 0; aqui es la via principal). El simbolo
@@ -4204,7 +4229,18 @@ static void DoStartRadio(int id) {
     // 1.9.65: "se queda en la 12 al subir al vehiculo (AudioStart pedia
     // 13)" tras tocar el boton flotante 12 -> 13). La llamada del juego no
     // pasa por aqui, asi que su gracia sigue intacta.
-    if (g_cfg.modoCambio == 2 && g_startAudio && g_audioEngine) { Log("cambio a %d (%s) por CAudioEngine::StartRadio(id,0) [modoCambio=2]", id, kStationName[id]); ut_userStationCmd = true; g_startAudio(g_audioEngine, (signed char)id, 0); ut_userStationCmd = false; }
+    // Alex-1.0.3 (Daniel: Alex solo funciona bien, solo con la rueda cicla):
+    // a la 12 por CAERadioTrackManager::RetuneRadio, la via del dial del
+    // juego, sin importar modoCambio. El hook de RetuneRadio de Alex
+    // (0x740f4) es su camino disenado: StopRadio ANTES de StartRadio(12),
+    // estatica propia al activar, radio_local_start directo. La via
+    // StartRadio (modo 0) usa el hook de StartRadio de Alex (0x7356c), que
+    // NO hace StopRadio ni arranca el reproductor (depende del tick por
+    // cuadro). Solo la 12 y solo con Alex detectado; el resto de emisoras
+    // sigue por StartRadio como siempre. El StopRadio previo se mantiene
+    // (el hook de Alex lo vuelve a hacer dentro de RetuneRadio).
+    if (id == 12 && AlexDetect() && g_retuneTrack && g_trackManager) { Log("Alex-1.0.3: 12 por RetuneRadio (via del dial)"); ut_userStationCmd = true; g_retuneTrack(g_trackManager, (signed char)12); ut_userStationCmd = false; }
+    else if (g_cfg.modoCambio == 2 && g_startAudio && g_audioEngine) { Log("cambio a %d (%s) por CAudioEngine::StartRadio(id,0) [modoCambio=2]", id, kStationName[id]); ut_userStationCmd = true; g_startAudio(g_audioEngine, (signed char)id, 0); ut_userStationCmd = false; }
     // v1.2: StartRadio primero (es el que cambia a una estacion concreta).
     // v1.3: cada llamada lleva su 'this' (el objeto global del juego).
     // v1.8: se marca que el cambio lo pidio el usuario (rueda/boton) para

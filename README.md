@@ -1,10 +1,15 @@
-# VHud Radio Wheel Alex-1.0.2-beta — variante SAUserTracks (Alex)
+# VHud Radio Wheel Alex-1.0.3-beta — variante SAUserTracks (Alex)
 
 Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so).
 
 **Esta es una variante SEPARADA de la original (v1) y de la 2.0 (JPatch).** La original (1.9.x) trae su propio reproductor de User Tracks integrado. La 2.0 usa JPatch Mixtape (nativo). Esta variante **no trae reproductor propio ni usa JPatch**: la emisora 12 (User Tracks / Mixtape) suena con **SAUserTracks 1.8.4 de Alex**, y VHudRadio solo es la rueda, el panel, la lista y el nombre de la canción. **No instales las variantes juntas** (las tres se llaman `libVHudRadio64.so`: una pisa a la otra).
 
-**Por qué delegar en Alex:** Alex es un reproductor externo completo (AMediaExtractor/MediaCodec + OpenSL, su propia playlist y su HUD) con 21 hooks que ya hacen todo lo necesario en la 12: activa Mixtape al entrar, bloquea la estática de resintonía (0x22) en los dos sitios, silencia la música nativa de la 12 y pone la textura del menú. VHudRadio **no vuelve a enganchar nada de eso** — enganchar dos veces lo mismo era el doble audio y la estática de la primera versión. El cambio a la 12 llama al StartRadio del juego y pasa por el hook de Alex; el nombre, la lista y el salto de pista se leen de su API exportada (`radio_local_*`).
+**Por qué delegar en Alex:** Alex es un reproductor externo completo (AMediaExtractor/MediaCodec + OpenSL, su propia playlist y su HUD) con 21 hooks que ya hacen todo lo necesario en la 12: activa Mixtape al entrar, bloquea la estática de resintonía (0x22) en los dos sitios, silencia la música nativa de la 12 y pone la textura del menú. VHudRadio **no vuelve a enganchar nada de eso** — enganchar dos veces lo mismo era el doble audio y la estática de la primera versión. El cambio a la 12 va por `CAERadioTrackManager::RetuneRadio` (la vía del dial, desde la 1.0.3) y pasa por el hook de Alex; el nombre, la lista y el salto de pista se leen de su API exportada (`radio_local_*`).
+
+## Qué cambió en Alex-1.0.3 (a la 12 por RetuneRadio, la vía del dial)
+
+- **Daniel probó Alex solo a fondo y funciona bien (pasó de música y todo normal): la teoría de los `.m4a` que no abren queda débil — el disparo es de la rueda.** El cambio: a la 12 por `CAERadioTrackManager::RetuneRadio`, la vía del dial del juego, sin importar `modoCambio`. El hook de `RetuneRadio` de Alex es su camino diseñado (StopRadio ANTES de `StartRadio(12)`, estática propia al activar, `radio_local_start` directo), mientras su hook de `StartRadio` no hace StopRadio ni arranca el reproductor (depende del tick por cuadro). Solo la 12 y solo con Alex detectado; las demás emisoras siguen por `StartRadio` como siempre. El StopRadio previo de la 1.0.2 se mantiene.
+- **Contadores del reproductor de Alex en la línea del índice** (solo lectura, offsets verificados en el binario 1.8.4): `opens=` (player+0x190, aperturas de pista con éxito) y `muestras=` (player+0xf0, muestras decodificadas). Si el índice salta sin que suba `opens`, las pistas fallan al abrir; si `opens` sube rápido con pocas muestras, el reproductor las quema.
 
 ## Qué cambió en Alex-1.0.2 (la compuerta 0x22 + diagnóstico)
 
