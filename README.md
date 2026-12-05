@@ -1,0 +1,57 @@
+# VHud Radio Wheel Alex-1.0.0-beta — variante SAUserTracks (Alex)
+
+Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so).
+
+**Esta es una variante SEPARADA de la original (v1) y de la 2.0 (JPatch).** La original (1.9.x) trae su propio reproductor de User Tracks integrado. La 2.0 usa JPatch Mixtape (nativo). Esta variante **no trae reproductor propio ni usa JPatch**: la emisora 12 (User Tracks / Mixtape) suena con **SAUserTracks 1.8.4 de Alex**, y VHudRadio solo es la rueda, el panel, la lista y el nombre de la canción. **No instales las variantes juntas** (las tres se llaman `libVHudRadio64.so`: una pisa a la otra).
+
+**Por qué delegar en Alex:** Alex es un reproductor externo completo (AMediaExtractor/MediaCodec + OpenSL, su propia playlist y su HUD) con 21 hooks que ya hacen todo lo necesario en la 12: activa Mixtape al entrar, bloquea la estática de resintonía (0x22) en los dos sitios, silencia la música nativa de la 12 y pone la textura del menú. VHudRadio **no vuelve a enganchar nada de eso** — enganchar dos veces lo mismo era el doble audio y la estática de la primera versión. El cambio a la 12 llama al StartRadio del juego y pasa por el hook de Alex; el nombre, la lista y el salto de pista se leen de su API exportada (`radio_local_*`).
+
+## Qué cambió en Alex-1.0.0 (respecto a la 2.0.36)
+
+- **La 12 suena con SAUserTracks 1.8.4 de Alex.** Sin reproductor propio, sin JPatch.
+- **Nombre y lista de la playlist DE Alex.** El nombre de la canción que suena sale de `radio_local_index` / `radio_local_name` de Alex, y la lista muestra su playlist en su orden real (incluido su shuffle). Si su reproductor aún no arrancó, la lista se forma escaneando sus carpetas.
+- **Salto de pista por Alex.** La flecha `>` llama a `radio_local_skip(player, +1)` (y hay reintento a los 2 s si la pista no cambió). Sin Alex, el respaldo es StopTrack como en la 2.0.
+- **Carpetas de música de Alex.** Las canciones van en `.../files/music` (datos del juego), `/storage/emulated/0/GTASA` o `/storage/emulated/0/Music/GTASA`. Formatos: MP3, WAV, OGG, FLAC, M4A.
+- **Sin doble hook.** VHudRadio no instala StartRadio, RetuneRadio, los bloqueos 0x22, StartTrackPlayback, PlayTrack, ni la textura radio_TPLAYER ni los parches del menú: todo eso lo hace Alex. Solo quedan la sincronía de EMISORA, los 2 parches principales de la 12 (idempotentes), el swipe y el ocultado de botones/HUD.
+- **Barra de progreso:** Alex traga la pista nativa, así que la posición/duración nativas pueden leer 0: la barra se oculta si no hay duración y no se inventa ningún progreso.
+
+## Lo que ya NO hay en esta variante (lo tenía la original v1)
+
+- El reproductor propio de User Tracks (la música de la 12 la pone Alex).
+- Volumen propio de User Tracks (`volUT`): manda el slider RADIO del juego.
+- Pausa de User Tracks al arrestarte o morir (busted/wasted): manda Alex / el juego, como en las demás emisoras.
+- La carpeta `GTAVRadioMusic` ya no se escanea para música. Solo sigue valiendo `GTAVRadioMusic/boton/` para el icono propio del botón de la rueda.
+
+## Qué hace (igual que la 2.0)
+
+- Rueda de radio táctil de 13 segmentos (11 emisoras + User Tracks + Radio Off), como en GTA V.
+- Botón flotante: 1 toque cambia a la siguiente emisora, 2 toques abren la rueda. La rueda también se abre con doble toque al claxon.
+- Panel de personalización: colores, tamaño, opacidad, cámara lenta al abrir la rueda, iconos a color, y los interruptores: mostrar género, ocultar ventana de emisora, fondo de color de los iconos, animación al abrir, blur de fondo gaussiano (con barra), bloquear el juego con la rueda abierta, y modoCambio (forma de llamar a StartRadio: 0 normal, 1 aplazado 3 cuadros, 2 por CAudioEngine — **usa 0 o 1: el modo 2 no pasa por el hook de Alex**).
+- Los iconos van INCRUSTADOS en el .so (no hace falta ninguna carpeta): los 28 PNG (14 normales + 14 a color) están dentro del .so y se cargan de memoria al arrancar. La carpeta `VHudRadio/radio/` (y `VHudRadio/radio_color/` para los de color) es opcional: solo sirve para reemplazar un icono por uno propio.
+- Aviso de emisora al cambiar (icono + nombre), con su tamaño e interruptores en el panel. Compatible con AdvancedSettings.
+- El radar, la vida y el dinero se ocultan mientras la rueda o el panel están abiertos.
+
+## Requisitos
+
+- GTA San Andreas 2.10 de 64 bits (Android).
+- AML 1.4.1 o superior.
+- **SAUserTracks 1.8.4 de Alex**: `libSAUserTrack64.so` en la carpeta de mods de AML. **Obligatorio para que suene la 12** (sin él, la rueda funciona para las emisoras 1–11; solo la 12 no tendrá música). Este repositorio **NO incluye el .so de Alex**: consíguelo de Alex (SAUserTracks 1.8.4).
+- Las canciones de la 12 van en una carpeta de Alex (`.../Android/data/com.rockstargames.gtasa/files/music`, `/storage/emulated/0/GTASA` o `/storage/emulated/0/Music/GTASA`). Formatos: MP3, WAV, OGG, FLAC, M4A.
+- SAUtils 1.6 o superior (recomendado): sin él, el botón de la rueda es el botón flotante del mod.
+
+## Instalación
+
+1. Copia `libVHudRadio64.so` a la carpeta de mods de AML.
+2. Copia `libSAUserTrack64.so` (SAUserTracks 1.8.4 de Alex) a la carpeta de mods y pon tus canciones en una de sus carpetas (ver arriba). **No** en `GTAVRadioMusic` ni en carpetas `Mixtape`: esas son de otras variantes y Alex no las lee.
+3. **No instales esta variante junto con la original v1 (1.9.x) ni con la 2.0 (JPatch):** elige una de las tres. Si tenías JPatch, quita su `libJPatch64.so` (también intentaría sonar en la 12).
+4. Los ajustes se guardan en `data/configs/VHudRadio.ini` y el registro en `VHudRadioLog.txt` (en la carpeta data del juego).
+
+## Créditos
+
+- Rueda e iconos basados en V-HUD de Armando Gennari (MIT). Licencia original incluida en los paquetes de distribución.
+- VHudRadio por Hunter09.
+- SAUserTracks y Mixtape por Alex (la música de la 12 en esta variante es suya).
+
+## Compilación
+
+GitHub Actions compila el proyecto con el NDK (`Android.mk` / `Application.mk`) y publica el artefacto `VHudRadio` con el `.so` para arm64-v8a.
