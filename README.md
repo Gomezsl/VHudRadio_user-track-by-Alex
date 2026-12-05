@@ -1,10 +1,15 @@
-# VHud Radio Wheel Alex-1.0.1-beta — variante SAUserTracks (Alex)
+# VHud Radio Wheel Alex-1.0.2-beta — variante SAUserTracks (Alex)
 
 Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so).
 
 **Esta es una variante SEPARADA de la original (v1) y de la 2.0 (JPatch).** La original (1.9.x) trae su propio reproductor de User Tracks integrado. La 2.0 usa JPatch Mixtape (nativo). Esta variante **no trae reproductor propio ni usa JPatch**: la emisora 12 (User Tracks / Mixtape) suena con **SAUserTracks 1.8.4 de Alex**, y VHudRadio solo es la rueda, el panel, la lista y el nombre de la canción. **No instales las variantes juntas** (las tres se llaman `libVHudRadio64.so`: una pisa a la otra).
 
 **Por qué delegar en Alex:** Alex es un reproductor externo completo (AMediaExtractor/MediaCodec + OpenSL, su propia playlist y su HUD) con 21 hooks que ya hacen todo lo necesario en la 12: activa Mixtape al entrar, bloquea la estática de resintonía (0x22) en los dos sitios, silencia la música nativa de la 12 y pone la textura del menú. VHudRadio **no vuelve a enganchar nada de eso** — enganchar dos veces lo mismo era el doble audio y la estática de la primera versión. El cambio a la 12 llama al StartRadio del juego y pasa por el hook de Alex; el nombre, la lista y el salto de pista se leen de su API exportada (`radio_local_*`).
+
+## Qué cambió en Alex-1.0.2 (la compuerta 0x22 + diagnóstico)
+
+- **La 1.0.1 sonaba igual de estática: el trago 0x22 nunca disparaba.** Los bloqueos miraban `g_current == 12`, pero `g_current` se pone DESPUÉS de `DoStartRadio`: durante `StartRadio(12)` seguía en 11. Ahora `DoStartRadio` pone `ut_mixTarget12=true` ANTES de llamar al juego al ir a la 12 (y `false` al ir a otra emisora) y la compuerta es (12 actual O destino 12).
+- **Diagnóstico para encontrar de dónde sale la estática** (la de Daniel es CONTINUA bajo la música, no una ráfaga, y el índice de Alex salta: 45→18→30 con pos=-2 y len fijo): los primeros 10 eventos 0x22 se registran con el estado de la compuerta (`0x22 visto ... -> tragado/pasa`), un hook SOLO de log a `StartTrackPlayback` (nunca traga, siempre pasa al original) dice si la pista nativa sigue arrancando en la 12, y la línea del índice de Alex lleva marca de tiempo (`t=...ms`) para ver qué tan rápido salta.
 
 ## Qué cambió en Alex-1.0.1 (estática al entrar a la 12)
 
@@ -16,7 +21,7 @@ Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so).
 - **Nombre y lista de la playlist DE Alex.** El nombre de la canción que suena sale de `radio_local_index` / `radio_local_name` de Alex, y la lista muestra su playlist en su orden real (incluido su shuffle). Si su reproductor aún no arrancó, la lista se forma escaneando sus carpetas.
 - **Salto de pista por Alex.** La flecha `>` llama a `radio_local_skip(player, +1)` (y hay reintento a los 2 s si la pista no cambió). Sin Alex, el respaldo es StopTrack como en la 2.0.
 - **Carpetas de música de Alex.** Las canciones van en `.../files/music` (datos del juego), `/storage/emulated/0/GTASA` o `/storage/emulated/0/Music/GTASA`. Formatos: MP3, WAV, OGG, FLAC, M4A.
-- **Sin doble hook (salvo los 0x22, desde la 1.0.1).** VHudRadio no instala StartRadio, RetuneRadio, StartTrackPlayback, PlayTrack, ni la textura radio_TPLAYER ni los parches del menú: todo eso lo hace Alex. Los dos bloqueos 0x22 sí se instalan desde la 1.0.1, pero solo tragan 0x22 con Alex detectado y en la 12 (Alex solo los bloquea con su mixtape ya activo y la 0x22 al entrar se escapaba). Solo quedan la sincronía de EMISORA, los 2 parches principales de la 12 (idempotentes), el swipe y el ocultado de botones/HUD.
+- **Sin doble hook (salvo los 0x22, desde la 1.0.1).** VHudRadio no instala StartRadio, RetuneRadio, PlayTrack, ni la textura radio_TPLAYER ni los parches del menú: todo eso lo hace Alex. Los dos bloqueos 0x22 sí se instalan desde la 1.0.1, pero solo tragan 0x22 con Alex detectado y en la 12 (Alex solo los bloquea con su mixtape ya activo y la 0x22 al entrar se escapaba). `StartTrackPlayback` solo tiene un hook de diagnóstico desde la 1.0.2 (log, nunca traga). Solo quedan la sincronía de EMISORA, los 2 parches principales de la 12 (idempotentes), el swipe y el ocultado de botones/HUD.
 - **Barra de progreso:** Alex traga la pista nativa, así que la posición/duración nativas pueden leer 0: la barra se oculta si no hay duración y no se inventa ningún progreso.
 
 ## Lo que ya NO hay en esta variante (lo tenía la original v1)

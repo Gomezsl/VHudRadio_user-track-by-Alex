@@ -1,4 +1,17 @@
 // VHudRadio.cpp - Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so), v1 1.9.23-beta.
+// Alex-1.0.2-beta (2026-12-05, Daniel: la 1.0.1 suena igual de estatica):
+// BUG DE COMPUERTA — los bloqueos 0x22 miraban g_current == 12, pero
+// ApplyStation pone g_current DESPUES de DoStartRadio: durante
+// g_startTrack(12) g_current seguia en 11 y el trago nunca disparaba (log
+// 1.0.1: cero "0x22 tragado"). Ahora DoStartRadio pone ut_mixTarget12=true
+// ANTES de llamar al juego al ir a la 12 (y false al ir a otra emisora) y
+// la compuerta es (12 actual O destino 12). Ademas diagnostico: los
+// primeros 10 eventos 0x22 se registran con el estado de la compuerta
+// ("0x22 visto"), y un hook SOLO de log a StartTrackPlayback (nunca traga)
+// dice si la pista nativa sigue arrancando en la 12. La estatica es
+// CONTINUA bajo la musica y el indice de Alex salta (1.0.1: 45->18->30 con
+// pos=-2 y len fijo 48479): eso sigue sin explicarse y NO se adivina un
+// arreglo en esta version; el log de la 1.0.2 tiene que decir de donde sale.
 // Alex-1.0.1-beta (2026-12-05, Daniel: la 12 se oye con estatica): StopRadio
 // ANTES de StartRadio(12) en DoStartRadio (Alex solo lo hace en RetuneRadio
 // y la rueda cambia por StartRadio, asi la emisora anterior seguia sonando
@@ -978,9 +991,9 @@
 #include "stb_image.h"
 #include "icons_embedded.h"  // v2.29: PNGs incrustados en el .so (base64)
 
-MYMODCFG(net.hunter09.vhudradio, VHud Radio Wheel, Alex-1.0.1-beta, Hunter09)
+MYMODCFG(net.hunter09.vhudradio, VHud Radio Wheel, Alex-1.0.2-beta, Hunter09)
 NEEDGAME(com.rockstargames.gtasa)
-#define VHUDRADIO_VERSION "Alex-1.0.1-beta"
+#define VHUDRADIO_VERSION "Alex-1.0.2-beta"
 
 // ---- log: VHudRadioLog.txt junto al .ini (en VHudRadio/) ----
 static std::string g_logPath;
@@ -2357,8 +2370,14 @@ static int MixCurrentIdx() {
                 if (g_getTrackPlayTime && g_audioHardware) posMs = g_getTrackPlayTime(g_audioHardware);
                 if (ai != s_lastAlexIdx || lenMs != s_lastAlexLen) {
                     s_lastAlexIdx = ai; s_lastAlexLen = lenMs;
-                    Log("Alex: indice=%d nombre=%s (lista %d) progreso nativo pos=%d len=%d",
-                        ai, anm ? anm : "?", (int)g_mixTracks.size(), posMs, lenMs);
+                    // Alex-1.0.2: marca de tiempo desde el primer cambio de
+                    // indice registrado, para ver QUE TAN RAPIDO salta el
+                    // indice de Alex (log 1.0.1: 45->18->30 sin saber en
+                    // cuanto tiempo). t=0 es el primer cambio registrado.
+                    static auto s_mixStart = std::chrono::steady_clock::now();
+                    long tMs = (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - s_mixStart).count();
+                    Log("Alex: indice=%d nombre=%s (lista %d) progreso nativo pos=%d len=%d t=%ldms",
+                        ai, anm ? anm : "?", (int)g_mixTracks.size(), posMs, lenMs, tMs);
                 }
                 return ai;
             }
@@ -4154,6 +4173,12 @@ static bool g_stationRetried = false; // ya se reintento este cambio
 // directo (modo 0 y 2) o 3 cuadros despues de cerrar la rueda (modo 1).
 static void DoStartRadio(int id) {
     g_lastStationCmd = std::chrono::steady_clock::now();  // v1.2: la lectura nativa va por detras; RefreshCurrent no la usa 2 s
+    // Alex-1.0.2: la compuerta 0x22 miraba g_current, que ApplyStation pone
+    // DESPUES de DoStartRadio: durante g_startTrack(12) g_current seguia en
+    // la anterior y el trago nunca disparaba (log 1.0.1: cero "0x22 tragado").
+    // La bandera se pone ANTES de llamar al juego cuando el destino es 12
+    // y se limpia al cambiar a otra emisora; el orden de g_current no se toca.
+    ut_mixTarget12 = (id == 12);
     // Alex-1.0.1 (Daniel: la 12 se oye con estatica): Alex solo hace StopRadio
     // en RetuneRadio, no en StartRadio; la rueda cambia por StartRadio, asi que
     // la emisora anterior seguia sonando bajo la musica de Alex. StopRadio
@@ -4162,7 +4187,7 @@ static void DoStartRadio(int id) {
     // 13 (bug 1.9.8). Para otras emisoras no se toca nada.
     if (id == 12 && AlexDetect() && ut_stopRadio && g_trackManager) {
         ut_stopRadio(g_trackManager, nullptr, 0);
-        Log("Alex-1.0.1: StopRadio antes de StartRadio(12)");
+        Log("Alex-1.0.2: StopRadio antes de StartRadio(12)");
     }
     // v2.59 modo 2: por CAudioEngine::StartRadio (ya resolvia en el arranque
     // y es el respaldo del modo 0; aqui es la via principal). El simbolo

@@ -988,16 +988,28 @@ static char* UT_CTextGet_hook(void* self, const char* key) {
 }
 
 static ReportAudioEventFn ut_origReportAudioEvent = nullptr;
-// Alex-1.0.1: Alex detectado (lo pone AlexDetect() en VHudRadio.cpp al
-// resolver radio_local_*). Los bloqueos 0x22 solo tragan con esto en true
-// y en la 12; ut_swallow22LoggedFor registra para que estacion ya se
-// registro el primer 0x22 tragado (un log por entrada a la 12, no por evento).
+// Alex-1.0.2: la compuerta miraba solo g_current, que ApplyStation pone
+// DESPUES de DoStartRadio: durante g_startTrack(12) g_current seguia en 11
+// y el trago nunca disparaba (log 1.0.1: cero "0x22 tragado"). ut_mixTarget12
+// la pone DoStartRadio ANTES de llamar al juego cuando el destino es 12
+// (y la limpia al cambiar a otra emisora); la compuerta es (12 actual O
+// destino 12). ut_seen22Count cuenta los 0x22 vistos (diagnostico, tope 10).
 static bool ut_alexReady = false;
+static bool ut_mixTarget12 = false;
 static int ut_swallow22LoggedFor = -1;
+static int ut_seen22Count = 0;
 static void UT_ReportAudioEvent_hook(void* engine, int eventId, float a, float b) {
-    if (eventId == 0x22 && ut_alexReady && g_current == 12) {
-        if (ut_swallow22LoggedFor != 12) { ut_swallow22LoggedFor = 12; Log("0x22 tragado (Alex-1.0.1)"); }
-        return;  // estatica de sintonia: no suena con la 12 de Alex
+    if (eventId == 0x22) {
+        // Alex-1.0.2: diagnostico — los primeros 10 eventos 0x22 por sesion,
+        // con el estado de la compuerta, para saber si llegan aqui.
+        if (ut_seen22Count < 10) {
+            ut_seen22Count++;
+            Log("0x22 visto (g_current=%d target12=%d alexReady=%d) -> %s", g_current, ut_mixTarget12 ? 1 : 0, ut_alexReady ? 1 : 0, (ut_alexReady && (g_current == 12 || ut_mixTarget12)) ? "tragado" : "pasa");
+        }
+        if (ut_alexReady && (g_current == 12 || ut_mixTarget12)) {
+            if (ut_swallow22LoggedFor != 12) { ut_swallow22LoggedFor = 12; Log("0x22 tragado (Alex-1.0.2)"); }
+            return;  // estatica de sintonia: no suena con la 12 de Alex
+        }
     }
     if (g_current != 12) ut_swallow22LoggedFor = -1;
     if (ut_origReportAudioEvent) ut_origReportAudioEvent(engine, eventId, a, b);
@@ -1014,12 +1026,34 @@ static void UT_ReportAudioEvent_hook(void* engine, int eventId, float a, float b
 static bool ut_audioReentrant = false;
 static ReportAudioEventFn ut_origFrontendAddAudio = nullptr;
 static void UT_FrontendAddAudioEvent_hook(void* entity, int eventId, float a, float b) {
-    if (eventId == 0x22 && ut_alexReady && g_current == 12 && !ut_audioReentrant) {
-        if (ut_swallow22LoggedFor != 12) { ut_swallow22LoggedFor = 12; Log("0x22 tragado (Alex-1.0.1)"); }
-        return;  // estatica por la entidad de audio
+    if (eventId == 0x22) {
+        if (ut_seen22Count < 10) {
+            ut_seen22Count++;
+            Log("0x22 visto (g_current=%d target12=%d alexReady=%d) -> %s", g_current, ut_mixTarget12 ? 1 : 0, ut_alexReady ? 1 : 0, (ut_alexReady && (g_current == 12 || ut_mixTarget12) && !ut_audioReentrant) ? "tragado" : "pasa");
+        }
+        if (ut_alexReady && (g_current == 12 || ut_mixTarget12) && !ut_audioReentrant) {
+            if (ut_swallow22LoggedFor != 12) { ut_swallow22LoggedFor = 12; Log("0x22 tragado (Alex-1.0.2)"); }
+            return;  // estatica por la entidad de audio
+        }
     }
     if (g_current != 12) ut_swallow22LoggedFor = -1;
     if (ut_origFrontendAddAudio) ut_origFrontendAddAudio(entity, eventId, a, b);
+}
+
+// Alex-1.0.2: hook SOLO de diagnostico a CAEAudioHardware::StartTrackPlayback
+// (lo que EMPIEZA la pista nativa; PlayTrack solo la encola). NUNCA traga:
+// siempre llama al original. Si la nativa sigue arrancando en la 12, aqui
+// se ve en el log (primeras 10 llamadas por sesion). Si el simbolo no
+// resuelve, se sigue sin el (log una vez en UT_InstallHooks).
+typedef void (*StartTrackPlaybackFn)(void*);
+static StartTrackPlaybackFn ut_origStartTrackPlayback = nullptr;
+static int ut_seenStartTrackCount = 0;
+static void UT_StartTrackPlayback_hook(void* self) {
+    if (ut_seenStartTrackCount < 10) {
+        ut_seenStartTrackCount++;
+        Log("StartTrackPlayback llamado (g_current=%d)", g_current);
+    }
+    if (ut_origStartTrackPlayback) ut_origStartTrackPlayback(self);
 }
 
 // ---- ocultar los botones del juego con la rueda abierta (v1.9) ----
@@ -1374,6 +1408,15 @@ static void UT_InstallHooks() {
             Log("UT: hook CAEFrontendAudioEntity::AddAudioEvent %s", ut_origFrontendAddAudio ? "ok (sin estatica 0x22 por la entidad)" : "no se pudo instalar (puede quedar estatica)");
         } else {
             Log("UT: CAEFrontendAudioEntity::AddAudioEvent no resolvio (sin segundo bloqueo 0x22)");
+        }
+        // Alex-1.0.2: hook SOLO diagnostico de StartTrackPlayback (nunca
+        // traga: siempre pasa al original). Si no resuelve, se sigue sin el.
+        uintptr_t stp = aml->GetSym(h, "_ZN16CAEAudioHardware18StartTrackPlaybackEv");
+        if (stp) {
+            aml->Hook((void*)stp, (void*)UT_StartTrackPlayback_hook, (void**)&ut_origStartTrackPlayback);
+            Log("UT: hook StartTrackPlayback %s", ut_origStartTrackPlayback ? "ok (solo diagnostico, siempre pasa al original)" : "no se pudo instalar");
+        } else {
+            Log("UT: StartTrackPlayback no resolvio (sin diagnostico de pista nativa)");
         }
         // Alex-1.0.0: sin silenciar la nativa 12 (Alex la activa y la silencia).
         // v1.9.11 (Alex 1.8.4, RE2): menu Mixtape sin crash — el ctor de
