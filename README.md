@@ -1,10 +1,15 @@
-# VHud Radio Wheel Alex-1.0.3-beta — variante SAUserTracks (Alex)
+# VHud Radio Wheel Alex-1.0.4-beta — variante SAUserTracks (Alex)
 
 Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so).
 
 **Esta es una variante SEPARADA de la original (v1) y de la 2.0 (JPatch).** La original (1.9.x) trae su propio reproductor de User Tracks integrado. La 2.0 usa JPatch Mixtape (nativo). Esta variante **no trae reproductor propio ni usa JPatch**: la emisora 12 (User Tracks / Mixtape) suena con **SAUserTracks 1.8.4 de Alex**, y VHudRadio solo es la rueda, el panel, la lista y el nombre de la canción. **No instales las variantes juntas** (las tres se llaman `libVHudRadio64.so`: una pisa a la otra).
 
 **Por qué delegar en Alex:** Alex es un reproductor externo completo (AMediaExtractor/MediaCodec + OpenSL, su propia playlist y su HUD) con 21 hooks que ya hacen todo lo necesario en la 12: activa Mixtape al entrar, bloquea la estática de resintonía (0x22) en los dos sitios, silencia la música nativa de la 12 y pone la textura del menú. VHudRadio **no vuelve a enganchar nada de eso** — enganchar dos veces lo mismo era el doble audio y la estática de la primera versión. El cambio a la 12 va por `CAERadioTrackManager::RetuneRadio` (la vía del dial, desde la 1.0.3) y pasa por el hook de Alex; el nombre, la lista y el salto de pista se leen de su API exportada (`radio_local_*`).
+
+## Qué cambió en Alex-1.0.4 (el dial: redirect real + g_current sigue al dial)
+
+- **El redirect del diag era un no-op y ahora llama de verdad.** El log decía "reaplicacion del menu: devolviendo a 12 (rueda)" pero la llamada estaba guardada por `ut_origStartRadio`, que en esta variante nunca se asigna (el hook de `StartRadio` no se instala: lo tiene Alex). El juego reaplicaba 13 al abrir el dial, el diag solo lo registraba, y el juego se quedaba en 13 hasta que Daniel cambiaba de emisora a mano — y cada 12→13→12 recreaba el reproductor de Alex (`opens` 4→1), que es la estática que volvía desde el dial. Ahora el redirect devuelve a la emisora de la rueda por la misma vía que `DoStartRadio` (`RetuneRadio` para la 12 con Alex, `StartRadio` para el resto), tope 3 por dial. La ventana ya no es 1 s de reloj sino 20 cuadros del diag (con el menú en pausa los cuadros van lentos y la segunda apertura del log 1.0.3 no redirigió). La fuente guardada que reaplica 13 no se pudo probar (MS+0x240, MS+0x244 y FrontEndMenuManager+0x35 dicen 12 en los volcados); `UT_UpdateSavedStation` ahora registra una vez por sesión si `gta_sa.set` no se pudo actualizar.
+- **El dial ya muestra la emisora que suena.** `g_current` nunca se actualizaba con los cambios del dial (`RefreshCurrent` no corre con el dial abierto y el hook de `RetuneRadio` no existe en esta variante), así que los hooks de Render escribían MS+0x240 con la emisora vieja de la rueda. Ahora el diag adopta los cambios reales del dial (`g_current` sigue al dial); un cambio redirigido nunca se adopta, así que la reaplicación no puede secuestrar `g_current`.
 
 ## Qué cambió en Alex-1.0.3 (a la 12 por RetuneRadio, la vía del dial)
 

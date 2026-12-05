@@ -164,6 +164,14 @@ static bool ut_inAudioMenu = false;  // v1.9.12: la pantalla de seleccion de rad
 static bool ut_inAudioScreenCtor = false;  // v1.9.49: dentro del ctor de AudioScreen (ahi corre el reapply C2Ev; fuera de el, un RetuneRadio es un toque del usuario)
 static bool ut_renderingEmisora = false;  // v1.9.41: SettingSelection::Render esta dibujando la fila EMISORA (idx 14) en este instante
 static bool ut_userStationCmd = false;        // v1.8: el cambio lo pidio el usuario (rueda/boton), no el juego al entrar
+// Alex-1.0.4: estas tres se declaran AQUI (antes de UT_DiagTick) porque el
+// redirect del diag las usa; antes vivian mas abajo (ut_stopRadio junto al
+// hook de StartRadio, ut_alexReady/ut_mixTarget12 junto a los bloqueos 0x22)
+// y el compilador las veia sin declarar en UT_DiagTick (lo pesco el harness).
+typedef void (*StopRadioTrackFn)(void*, void*, unsigned char);  // StopRadio(trackMgr, settings*, u8)
+static StopRadioTrackFn ut_stopRadio = nullptr;
+static bool ut_alexReady = false;   // Alex detectado (lo pone AlexDetect() al resolver radio_local_*)
+static bool ut_mixTarget12 = false; // DoStartRadio lo pone ANTES de llamar al juego cuando el destino es 12
 static bool* ut_loadingActive = nullptr;     // CLoadingScreen::m_bActive (si resuelve)
 static bool* ut_cutsceneRunning = nullptr;  // 2.0.24: CCutsceneMgr::ms_running (si resuelve)
 static bool* ut_cutsceneProcessing = nullptr;  // 2.0.25: CCutsceneMgr::ms_cutsceneProcessing (si resuelve)
@@ -218,6 +226,7 @@ static std::chrono::steady_clock::time_point ut_lastRetuneAt = std::chrono::stea
 static std::chrono::steady_clock::time_point ut_lastUserPressAt = std::chrono::steady_clock::time_point();  // v1.9.50: ultimo RetuneRadio por TAP del usuario (no por el reapply del ctor: el getter va con retraso tras un tap y el redirect del diag lo tomaba por reaplicacion y forzaba la emisora, lo que se veia como revertir/trabarse al pasar rapido)
 static std::chrono::steady_clock::time_point ut_dialOpenedAt = std::chrono::steady_clock::time_point();  // v1.9.26: cuando se abrio el dial (la reaplicacion es inmediata)
 static int ut_diagRedirects = 0;             // v1.9.25: redirecciones hechas en este dial (tope 3)
+static int ut_diagTicksSinceOpen = 0;        // Alex-1.0.4: cuadros del diag desde que se abrio el dial (la ventana del redirect se mide en cuadros, no en ms: con el menu en pausa los cuadros van lentos y la ventana de 1 s de reloj se acababa antes de detectar la reaplicacion, log 1.0.3 segunda apertura)
 static int ut_diagLastA = -99, ut_diagLastT = -99;
 static int ut_diagDumps = 0;                    // tope: el archivo no crece sin limite
 // Lectura segura (si la direccion no es valida devuelve menos bytes en vez de cerrar el juego).
@@ -277,14 +286,17 @@ static void UT_DumpAll(const char* tag, const void* radioSel) {
 // Cada cuadro: dentro del dial o hasta ~90 cuadros despues de cerrarlo, avisa
 // y vuelca si la emisora que dice el juego cambia (aqui se ve cuando se reaplica la guardada).
 static void UT_DiagTick() {
-    if (ut_diagWatch <= 0 && !ut_inAudioMenu) { ut_diagLastA = ut_diagLastT = -99; return; }
+    if (ut_diagWatch <= 0 && !ut_inAudioMenu) { ut_diagLastA = ut_diagLastT = -99; ut_diagTicksSinceOpen = 0; return; }
+    if (ut_inAudioMenu) ut_diagTicksSinceOpen++;
     // v1.9.29: mantener EMISORA sincronizada mientras el dial esta abierto.
     // El juego recarga MS+0x240 desde el archivo de ajustes mientras se dibuja
     // el menu (la 1.9.28 lo escribe al cambiar de emisora y al abrir el dial,
     // pero la recarga lo revierte despues y EMISORA queda en la guardada).
-    // Escribirlo cada cuadro lo mantiene en la emisora de la rueda; un tap en
-    // el dial actualiza g_current via el hook, asi que el siguiente cuadro
-    // sigue al tap.
+    // Escribirlo cada cuadro lo mantiene en la emisora de la rueda.
+    // Alex-1.0.4: el hook que actualizaba g_current con los taps del dial NO
+    // se instala en esta variante (el RetuneRadio lo tiene Alex), asi que
+    // g_current lo sigue el propio diag abajo ("dial: g_current sigue al
+    // dial"); el siguiente cuadro ya dibuja la emisora del dial.
     if (ut_inAudioMenu && g_current >= 1 && g_current <= 13) {
         UT_WriteMS240(g_current);
     }
@@ -295,32 +307,59 @@ static void UT_DiagTick() {
         Log("UT: [diag] la emisora del juego cambio %d/%d -> %d/%d (dial abierto=%d, cuadros vigilados restantes=%d)",
             ut_diagLastA, ut_diagLastT, a, t, ut_inAudioMenu ? 1 : 0, ut_diagWatch);
         UT_DumpAll("cambio_de_emisora", nullptr);
-        // v1.9.26: el juego reaplica la emisora guardada del menu al abrir el
-        // dial (ni StartRadio del TrackManager ni del AudioEngine la actualizan:
-        // probado con modoCambio=0 y =2). La reaplicacion es INMEDIATA al abrir
-        // el dial; un tap humano tarda mas de 1 s (ver el dial y tocar). Por eso
-        // la ventana es 1 s desde que se abrio el dial, no desde el ultimo
-        // RetuneRadio (la 1.9.25 fallo: el propio abrir del dial dispara un
-        // RetuneRadio y el guarda de 500 ms bloqueo la redireccion).
-        // Si la nueva emisora no es la de la rueda, devolverla a la de la rueda
-        // (max 3 por dial).
-        // v1.9.50: el getter va con RETRASO tras un tap (la emisora leida es la
-        // anterior), asi que al pasar rapido el diag veia a != g_current y lo
-        // tomaba por reaplicacion: forzaba ut_origStartRadio(g_current) y el
-        // dial se veia revertir/trabarse. Por eso el redirect ahora exige
-        // ademas NO haber tap del usuario en los ultimos 500 ms
-        // (ut_lastUserPressAt, que el reapply del ctor NO pone porque va con
-        // ut_inAudioScreenCtor=true). Si el usuario acaba de tocar, la
-        // diferencia es solo el retraso del getter y no se toca nada.
+        // Alex-1.0.4 (log 1.0.3, Daniel: estatica al abrir el dial + el dial
+        // muestra la emisora anterior): DOS bugs aqui, probados en codigo.
+        // (a) EL REDIRECT ERA UN NO-OP. El log decia "devolviendo a 12
+        // (rueda)" pero la llamada estaba guardada por ut_origStartRadio,
+        // que en esta variante NUNCA se asigna (el hook de StartRadio no
+        // se instala: lo tiene Alex; no hay ninguna asignacion ni
+        // aml->Hook a &ut_origStartRadio en todo el codigo). El juego
+        // reaplicaba 13, el diag solo lo registraba, y el juego se quedaba
+        // en 13 hasta que Daniel cambiaba de emisora a mano. Ahora el
+        // redirect llama DE VERDAD, por la misma via que DoStartRadio
+        // (1.0.3): RetuneRadio para la 12 con Alex (StopRadio antes, via
+        // del dial de Alex), StartRadio para el resto. La fuente guardada
+        // que reaplica 13 NO se pudo probar: MS+0x240, MS+0x244 y
+        // FrontEndMenuManager+0x35 dicen 12 en los volcados #1/#2/#6/#7,
+        // AudioEngine no cambia nada y TM+0x6c (direccion de retune de
+        // Alex) es 0 siempre; queda el diagnostico de gta_sa.set abajo.
+        // (b) LA VENTANA ERA DE RELOJ. La segunda apertura del dial en el
+        // log 1.0.3 no redirigio aunque todo lo demas se cumplia: entre
+        // el ctor y la deteccion paso mas de 1 s (cuadros lentos con el
+        // menu en pausa). La ventana ahora se mide en CUADROS del diag
+        // desde que se abrio el dial (20 cuadros: la reaplicacion se
+        // detecta en los primeros 2-3; un tap humano necesita ver el dial
+        // y reaccionar, asi que no cabe en los primeros cuadros). El
+        // guarda de 500 ms de 1.9.50 (ut_lastUserPressAt) esta MUERTO en
+        // esta variante: solo lo ponia el hook de RetuneRadio, que no se
+        // instala; se quita y lo sustituye la ventana de cuadros.
+        // Si el cambio NO se redirige (fuera de ventana o tope), es un
+        // cambio real del dial (tap del usuario) o una reaplicacion tardia:
+        // g_current LO SIGUE para que el dial dibuje lo que suena (antes
+        // nunca se actualizaba con el dial abierto: RefreshCurrent no
+        // corre con ut_inAudioMenu y el hook de RetuneRadio no existe).
         if (ut_inAudioMenu && a >= 1 && a <= 13 && g_current >= 1 && g_current <= 13 &&
             a != g_current && ut_diagRedirects < 3) {
-            auto now = std::chrono::steady_clock::now();
-            if (now - ut_dialOpenedAt < std::chrono::milliseconds(1000) &&
-                now - ut_lastUserPressAt > std::chrono::milliseconds(500)) {
+            if (ut_diagTicksSinceOpen <= 20) {
                 ut_diagRedirects++;
-                Log("UT: [diag] reaplicacion del menu (%d -> %d): devolviendo a %d (rueda)", ut_diagLastA, a, g_current);
-                if (ut_origStartRadio && g_trackManager) ut_origStartRadio(g_trackManager, (signed char)g_current, 0, 1.0f, 0);  // 2.0: nativa, sin reproductor propio
+                Log("UT: [diag] reaplicacion del menu (%d -> %d): devolviendo a %d (REAL)", ut_diagLastA, a, g_current);
+                ut_mixTarget12 = (g_current == 12);
+                ut_userStationCmd = true;
+                if (g_current == 12 && ut_alexReady && g_retuneTrack && g_trackManager) {
+                    if (ut_stopRadio) ut_stopRadio(g_trackManager, nullptr, 0);
+                    g_retuneTrack(g_trackManager, (signed char)g_current);
+                } else if (g_startTrack && g_trackManager) {
+                    g_startTrack(g_trackManager, (signed char)g_current, 0, 1.0f, 0);
+                }
+                ut_userStationCmd = false;
                 redirected = true;
+            }
+        }
+        if (!redirected && ut_inAudioMenu) {
+            int adopted = (t >= 1 && t <= 13) ? t : a;
+            if (adopted >= 1 && adopted <= 13 && adopted != g_current) {
+                Log("UT: [diag] dial: g_current sigue al dial (%d -> %d)", g_current, adopted);
+                g_current = adopted;
             }
         }
     }
@@ -346,8 +385,7 @@ static void UT_Frame() {
 // v1.9.3 (Claude): StopRadio (se declara aqui para usarlo tambien en el hook de StartRadio)
 // StopRadio: _ZN20CAERadioTrackManager9StopRadioEP21tVehicleAudioSettingsh
 // (this, tVehicleAudioSettings*, unsigned char); SAUserTracks lo llama (0, 0).
-typedef void (*StopRadioTrackFn)(void*, void*, unsigned char);
-static StopRadioTrackFn ut_stopRadio = nullptr;
+// (StopRadioTrackFn y ut_stopRadio se declaran arriba, antes de UT_DiagTick: el redirect del diag los usa.)
 static void UT_StartRadio_hook(void* trackMgr, signed char station, signed char a2, float a3, unsigned char a4) {
     if (!ut_origStartRadio) return;
     if (station == 12) {
@@ -538,19 +576,27 @@ static void UT_UpdateSavedStation(int station) {
     if (station < 1 || station > 13) return;
     static int s_lastSaved = -1;
     if (s_lastSaved == station) return;
+    // Alex-1.0.4: diagnostico (una vez por sesion). En el log 1.0.3 NO hay
+    // ninguna linea "emisora guardada": o el archivo ya decia la emisora
+    // (entonces el disco NO es la fuente de la reaplicacion a 13) o no se
+    // pudo abrir/escribir (y el disco podria seguir en 13 y ser la fuente).
+    // Sin este log no se puede distinguir; la escritura en si no cambia.
+    static bool s_savedWarned = false;
     const char* dirs[2] = { nullptr, nullptr };
     std::string d0 = g_gameDataDir + "/gta_sa.set";
     std::string d1 = g_gameFilesDir + "/gta_sa.set";
     dirs[0] = d0.c_str(); dirs[1] = d1.c_str();
+    long firstSz = -1; int firstCount = -1;
     for (int i = 0; i < 2; i++) {
         FILE* f = fopen(dirs[i], "r+b");
         if (!f) continue;
         fseek(f, 0, SEEK_END);
         long sz = ftell(f);
+        if (firstSz < 0) firstSz = sz;
         if (sz != 152) { fclose(f); continue; }
         int count = 0;
         fseek(f, 0, SEEK_SET);
-        if (fread(&count, 4, 1, f) != 1 || count != 37) { fclose(f); continue; }
+        if (fread(&count, 4, 1, f) != 1 || count != 37) { if (firstCount < 0) firstCount = count; fclose(f); continue; }
         int cur = 0;
         fseek(f, 60, SEEK_SET);
         if (fread(&cur, 4, 1, f) != 1) { fclose(f); continue; }
@@ -562,6 +608,10 @@ static void UT_UpdateSavedStation(int station) {
         fclose(f);
         s_lastSaved = station;
         return;
+    }
+    if (!s_savedWarned) {
+        s_savedWarned = true;
+        Log("UT: gta_sa.set NO actualizado (tamano=%ld count=%d): la emisora guardada en disco puede no coincidir con la rueda", firstSz, firstCount);
     }
 }
 
@@ -809,6 +859,7 @@ static void UT_RadioSelectionCtor_hook(void* self) {
     if (ut_origRadioSelectionCtor) ut_origRadioSelectionCtor(self);  // ctor original primero
     if (!self) return;
     ut_diagRedirects = 0;  // v1.9.25: nuevo dial, contador de redirecciones a cero
+    ut_diagTicksSinceOpen = 0;  // Alex-1.0.4: la ventana del redirect se mide en cuadros desde aqui
     ut_dialOpenedAt = std::chrono::steady_clock::now();  // v1.9.26: marca de apertura del dial
     UT_DumpAll("dial_abierto", self);  // v1.9.24: antes de tocar nada
     ut_inAudioMenu = true;  // v1.9.12: el menu de seleccion de radio existe (preview posible)
@@ -994,8 +1045,7 @@ static ReportAudioEventFn ut_origReportAudioEvent = nullptr;
 // la pone DoStartRadio ANTES de llamar al juego cuando el destino es 12
 // (y la limpia al cambiar a otra emisora); la compuerta es (12 actual O
 // destino 12). ut_seen22Count cuenta los 0x22 vistos (diagnostico, tope 10).
-static bool ut_alexReady = false;
-static bool ut_mixTarget12 = false;
+// (ut_alexReady y ut_mixTarget12 se declaran arriba, antes de UT_DiagTick: el redirect del diag los usa.)
 static int ut_swallow22LoggedFor = -1;
 static int ut_seen22Count = 0;
 static void UT_ReportAudioEvent_hook(void* engine, int eventId, float a, float b) {

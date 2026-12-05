@@ -1,4 +1,25 @@
 // VHudRadio.cpp - Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so), v1 1.9.23-beta.
+// Alex-1.0.4-beta (2026-12-05, Daniel: la 1.0.3 ya suena normal desde la
+// rueda, PERO al abrir el dial a veces vuelve la estatica y el dial muestra
+// la emisora anterior): DOS bugs probados en codigo. (a) EL REDIRECT DEL
+// DIAG ERA UN NO-OP: el log decia "devolviendo a 12 (rueda)" pero la
+// llamada estaba guardada por ut_origStartRadio, que en esta variante NUNCA
+// se asigna (el hook de StartRadio no se instala: lo tiene Alex). El juego
+// reaplicaba 13, el diag solo lo registraba, y el juego se quedaba en 13
+// hasta que Daniel cambiaba de emisora a mano (y cada 12->13->12 recreaba
+// el reproductor de Alex: opens 4->1, estatica propia al reactivar).
+// Ahora el redirect llama DE VERDAD, por la misma via que DoStartRadio:
+// RetuneRadio para la 12 con Alex, StartRadio para el resto; la ventana
+// es de 20 cuadros del diag (no 1 s de reloj: con el menu en pausa los
+// cuadros van lentos y la segunda apertura del log 1.0.3 no redirigio).
+// La fuente guardada que reaplica 13 NO se pudo probar (MS+0x240, MS+0x244
+// y FrontEndMenuManager+0x35 dicen 12 en los volcados; queda el diagnostico
+// de gta_sa.set, una vez por sesion). (b) EL DIAL NO ACTUALIZABA g_current:
+// RefreshCurrent no corre con el dial abierto y el hook de RetuneRadio no
+// existe en esta variante, asi que los hooks de Render escribian MS+0x240
+// con la emisora vieja de la rueda y el dial dibujaba la anterior. Ahora
+// el diag adopta los cambios reales del dial (g_current sigue al dial);
+// un cambio redirigido nunca se adopta.
 // Alex-1.0.3-beta (2026-12-05, Daniel: Alex SOLO funciona bien y fluido,
 // con la rueda cicla): la prueba de aislamiento de Daniel fue completa (ni
 // corta: paso de musica y todo normal), asi que la teoria de archivos .m4a
@@ -1005,9 +1026,9 @@
 #include "stb_image.h"
 #include "icons_embedded.h"  // v2.29: PNGs incrustados en el .so (base64)
 
-MYMODCFG(net.hunter09.vhudradio, VHud Radio Wheel, Alex-1.0.3-beta, Hunter09)
+MYMODCFG(net.hunter09.vhudradio, VHud Radio Wheel, Alex-1.0.4-beta, Hunter09)
 NEEDGAME(com.rockstargames.gtasa)
-#define VHUDRADIO_VERSION "Alex-1.0.3-beta"
+#define VHUDRADIO_VERSION "Alex-1.0.4-beta"
 
 // ---- log: VHudRadioLog.txt junto al .ini (en VHudRadio/) ----
 static std::string g_logPath;
