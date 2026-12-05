@@ -1,4 +1,10 @@
 // VHudRadio.cpp - Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so), v1 1.9.23-beta.
+// Alex-1.0.1-beta (2026-12-05, Daniel: la 12 se oye con estatica): StopRadio
+// ANTES de StartRadio(12) en DoStartRadio (Alex solo lo hace en RetuneRadio
+// y la rueda cambia por StartRadio, asi la emisora anterior seguia sonando
+// bajo la musica de Alex) + los dos bloqueos 0x22 restaurados en VHudRadio,
+// tragando 0x22 solo con Alex detectado y en la 12 (Alex solo lo bloquea
+// cuando su mixtape ya esta activo; la 0x22 al entrar a la 12 se escapaba).
 // Alex-1.0.0-beta (2026-12-04, Daniel): variante para SAUserTracks 1.8.4 de Alex.
 // Base 2.0.36 (JPatch). VHudRadio SOLO es rueda/pantalla/panel/lista: la musica
 // de la 12 la pone ALEX (su propio reproductor: AMediaExtractor/MediaCodec +
@@ -6,7 +12,10 @@
 // instalan los hooks que Alex ya tiene (StartRadio/RetuneRadio, los dos
 // bloqueos 0x22, StartTrackPlayback, RadioSelection/textura) para no
 // enganchar dos veces lo mismo. El cambio a la 12 llama a g_startTrack y
-// pasa por el hook de Alex, que activa Mixtape. Nombre/lista/skip de la 12
+// pasa por el hook de Alex, que activa Mixtape. 1.0.1: los dos bloqueos 0x22
+// SI se instalan en VHudRadio (tragan 0x22 solo con Alex detectado y en la
+// 12), porque Alex solo los bloquea con su mixtape ya activo y la 0x22 al
+// entrar a la 12 se escapaba (estatica). Nombre/lista/skip de la 12
 // se leen de la API exportada de Alex (radio_local_*) con respaldo por
 // /proc/self/fd en sus carpetas. NO instalar junto con la v1 ni con la 2.0
 // (JPatch): las tres se llaman libVHudRadio64.so y una pisa a la otra.
@@ -969,9 +978,9 @@
 #include "stb_image.h"
 #include "icons_embedded.h"  // v2.29: PNGs incrustados en el .so (base64)
 
-MYMODCFG(net.hunter09.vhudradio, VHud Radio Wheel, Alex-1.0.0-beta, Hunter09)
+MYMODCFG(net.hunter09.vhudradio, VHud Radio Wheel, Alex-1.0.1-beta, Hunter09)
 NEEDGAME(com.rockstargames.gtasa)
-#define VHUDRADIO_VERSION "Alex-1.0.0-beta"
+#define VHUDRADIO_VERSION "Alex-1.0.1-beta"
 
 // ---- log: VHudRadioLog.txt junto al .ini (en VHudRadio/) ----
 static std::string g_logPath;
@@ -1807,6 +1816,7 @@ static bool AlexDetect() {
     }
     g_alexBase = base;
     g_alexFuncsOk = true;
+    ut_alexReady = true;  // Alex-1.0.1: los bloqueos 0x22 de UserTracks.h tragan 0x22 solo con esto en true y en la 12
     std::string bid = AlexBuildId(base);
     Log("Alex: detectado base=0x%lx build-id=%s %s", (unsigned long)base, bid.empty() ? "?" : bid.c_str(),
         bid.rfind("1bd6108079595d7d350b3d4e3d0ca4ec50e1c696", 0) == 0 ? "(1.8.4 verificado)" : "(¡build distinto al 1.8.4 verificado! el offset del player 0xa3bb8 puede no valer)");
@@ -4144,6 +4154,16 @@ static bool g_stationRetried = false; // ya se reintento este cambio
 // directo (modo 0 y 2) o 3 cuadros despues de cerrar la rueda (modo 1).
 static void DoStartRadio(int id) {
     g_lastStationCmd = std::chrono::steady_clock::now();  // v1.2: la lectura nativa va por detras; RefreshCurrent no la usa 2 s
+    // Alex-1.0.1 (Daniel: la 12 se oye con estatica): Alex solo hace StopRadio
+    // en RetuneRadio, no en StartRadio; la rueda cambia por StartRadio, asi que
+    // la emisora anterior seguia sonando bajo la musica de Alex. StopRadio
+    // ANTES de StartRadio(12) en TODOS los modoCambio (0, 1 y 2), solo a la
+    // 12 y solo con Alex detectado. NUNCA despues: eso resetea la nativa a
+    // 13 (bug 1.9.8). Para otras emisoras no se toca nada.
+    if (id == 12 && AlexDetect() && ut_stopRadio && g_trackManager) {
+        ut_stopRadio(g_trackManager, nullptr, 0);
+        Log("Alex-1.0.1: StopRadio antes de StartRadio(12)");
+    }
     // v2.59 modo 2: por CAudioEngine::StartRadio (ya resolvia en el arranque
     // y es el respaldo del modo 0; aqui es la via principal). El simbolo
     // Android es StartRadio(signed char, signed char), no el (int, char)

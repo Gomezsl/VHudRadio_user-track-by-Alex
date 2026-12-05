@@ -337,11 +337,12 @@ static void UT_Frame() {
 // ---- hook de StartRadio ----
 // Alex-1.0.0: las funciones UT_StartRadio_hook, UT_RetuneRadio_hook,
 // UT_AudioRetune_hook, UT_AudioStart_hook, UT_ReportAudioEvent_hook y
-// UT_FrontendAddAudioEvent_hook quedan DEFINIDAS pero NO SE INSTALAN:
-// Alex ya engancha esas mismas funciones en su .so y un segundo hook
-// sobre la misma direccion es el doble audio / estatica de la v1.0.
-// (Se conservan para no tocar el resto del archivo; quedan como codigo
-// sin usar.) UT_RedirectReapply tambien queda sin uso.
+// Alex-1.0.1: los dos bloqueos 0x22 SI se instalan (UT_ReportAudioEvent_hook
+// y UT_FrontendAddAudioEvent_hook, con su trago de 0x22 solo con Alex
+// detectado y en la 12): Alex solo los bloquea cuando su mixtape ya esta
+// activo y la 0x22 que dispara al entrar a la 12 se escapaba (estatica).
+// Los demas hooks de Alex (StartRadio/RetuneRadio/AudioStart/AudioRetune)
+// siguen SIN instalarse: esos los tiene Alex.
 // v1.9.3 (Claude): StopRadio (se declara aqui para usarlo tambien en el hook de StartRadio)
 // StopRadio: _ZN20CAERadioTrackManager9StopRadioEP21tVehicleAudioSettingsh
 // (this, tVehicleAudioSettings*, unsigned char); SAUserTracks lo llama (0, 0).
@@ -987,8 +988,19 @@ static char* UT_CTextGet_hook(void* self, const char* key) {
 }
 
 static ReportAudioEventFn ut_origReportAudioEvent = nullptr;
+// Alex-1.0.1: Alex detectado (lo pone AlexDetect() en VHudRadio.cpp al
+// resolver radio_local_*). Los bloqueos 0x22 solo tragan con esto en true
+// y en la 12; ut_swallow22LoggedFor registra para que estacion ya se
+// registro el primer 0x22 tragado (un log por entrada a la 12, no por evento).
+static bool ut_alexReady = false;
+static int ut_swallow22LoggedFor = -1;
 static void UT_ReportAudioEvent_hook(void* engine, int eventId, float a, float b) {
-        if (ut_origReportAudioEvent) ut_origReportAudioEvent(engine, eventId, a, b);
+    if (eventId == 0x22 && ut_alexReady && g_current == 12) {
+        if (ut_swallow22LoggedFor != 12) { ut_swallow22LoggedFor = 12; Log("0x22 tragado (Alex-1.0.1)"); }
+        return;  // estatica de sintonia: no suena con la 12 de Alex
+    }
+    if (g_current != 12) ut_swallow22LoggedFor = -1;
+    if (ut_origReportAudioEvent) ut_origReportAudioEvent(engine, eventId, a, b);
 }
 
 // v1.9.9 (Alex 1.8.4, HookOf_FrontendAddAudioEvent 0x74b08): SEGUNDO bloqueo
@@ -1002,7 +1014,12 @@ static void UT_ReportAudioEvent_hook(void* engine, int eventId, float a, float b
 static bool ut_audioReentrant = false;
 static ReportAudioEventFn ut_origFrontendAddAudio = nullptr;
 static void UT_FrontendAddAudioEvent_hook(void* entity, int eventId, float a, float b) {
-        if (ut_origFrontendAddAudio) ut_origFrontendAddAudio(entity, eventId, a, b);
+    if (eventId == 0x22 && ut_alexReady && g_current == 12 && !ut_audioReentrant) {
+        if (ut_swallow22LoggedFor != 12) { ut_swallow22LoggedFor = 12; Log("0x22 tragado (Alex-1.0.1)"); }
+        return;  // estatica por la entidad de audio
+    }
+    if (g_current != 12) ut_swallow22LoggedFor = -1;
+    if (ut_origFrontendAddAudio) ut_origFrontendAddAudio(entity, eventId, a, b);
 }
 
 // ---- ocultar los botones del juego con la rueda abierta (v1.9) ----
@@ -1256,9 +1273,11 @@ static void UT_InstallHooks() {
     // Alex-1.0.0: SIN hook propio de StartRadio (lo engancha Alex: su hook
     // activa Mixtape y llama al StartRadio original con la 12). DoStartRadio
     // llama a g_startTrack y pasa por el hook de Alex. Sin StopRadio-antes
-    // aqui (el bug 1.9.8: reseteaba la nativa a 13; Alex solo lo hace en
-    // RetuneRadio). Los 2 parches principales si se aplican (idempotentes:
-    // si Alex ya los puso, UT_Patch32 dice "ya aplicado").
+    // EN LOS HOOKS (el bug 1.9.8 era StopRadio DESPUES en un hook: reseteaba
+    // la nativa a 13); Alex-1.0.1 lo hace ANTES en DoStartRadio (la llamada
+    // directa, no un hook), solo a la 12 y solo con Alex detectado. Los 2
+    // parches principales si se aplican (idempotentes: si Alex ya los puso,
+    // UT_Patch32 dice "ya aplicado").
     UT_ApplyStation12Patches();  // v1: que la 12 sea estacion normal en el juego
     if (!g_startTrack) { Log("UT: sin StartRadio: la rueda no puede cambiar de emisora"); return; }
     Log("UT: StartRadio sin hook propio (Alex-1.0.0: lo engancha Alex, %p)", (void*)g_startTrack);
@@ -1276,10 +1295,11 @@ static void UT_InstallHooks() {
         Log("UT: CHud::bDrawingVitalStats %s", ut_hudVitalStats ? "ok" : "no resolvio");
         ut_theCamera = (void*)aml->GetSym(h, "TheCamera");
         Log("UT: TheCamera %s", ut_theCamera ? "ok" : "no resolvio (sin modo de camara)");
-        // Alex-1.0.0: StopRadio solo se resuelve para diagnostico (lo llama
-        // Alex en su RetuneRadio; VHudRadio ya no lo llama en ningun hook).
+        // Alex-1.0.1: StopRadio se resuelve para DoStartRadio (StopRadio
+        // ANTES de StartRadio(12) con Alex detectado; Alex solo lo hace
+        // en su RetuneRadio). El log viejo decia "solo diagnostico".
         ut_stopRadio = (StopRadioTrackFn)aml->GetSym(h, "_ZN20CAERadioTrackManager9StopRadioEP21tVehicleAudioSettingsh");
-        Log("UT: StopRadio %s (solo diagnostico: lo llama Alex)", ut_stopRadio ? "ok" : "no resolvio");
+        Log("UT: StopRadio %s (lo usa DoStartRadio antes de la 12 con Alex)", ut_stopRadio ? "ok" : "no resolvio");
         // Alex-1.0.0: SIN hook de RetuneRadio (TrackManager): lo tiene Alex.
         if (g_retuneTrack) Log("UT: RetuneRadio sin hook propio (lo engancha Alex)");
         else Log("UT: RetuneRadio no resolvio");
@@ -1334,14 +1354,27 @@ static void UT_InstallHooks() {
                 Log("UT: hook botones %s", ut_origTouchDraw ? "ok (botones ocultos con la rueda)" : "no se pudo instalar");
             }
         }
-        // Alex-1.0.0: SIN hook de ReportFrontendAudioEvent (bloqueo 0x22):
-        // Alex ya lo bloquea ahi y en CAEFrontendAudioEntity::AddAudioEvent.
+        // Alex-1.0.1: SI hook de ReportFrontendAudioEvent (bloqueo 0x22):
+        // Alex solo lo bloquea cuando su mixtape ya esta activo; la 0x22
+        // que dispara al entrar a la 12 se escapaba y sonaba estatica. El
+        // hook traga 0x22 solo con Alex detectado y en la 12 (ver el cuerpo
+        // de UT_ReportAudioEvent_hook); los demas eventos pasan igual.
         uintptr_t ra = aml->GetSym(h, "_ZN12CAudioEngine24ReportFrontendAudioEventEiff");
-        Log("UT: ReportFrontendAudioEvent %s (sin hook propio: el bloqueo 0x22 es de Alex)", ra ? "existe" : "no resolvio");
-        // Alex-1.0.0: SIN hook de CAEFrontendAudioEntity::AddAudioEvent
-        // (segundo bloqueo 0x22): tambien lo tiene Alex.
+        if (ra) {
+            aml->Hook((void*)ra, (void*)UT_ReportAudioEvent_hook, (void**)&ut_origReportAudioEvent);
+            Log("UT: hook ReportFrontendAudioEvent %s", ut_origReportAudioEvent ? "ok (bloqueo 0x22 en la 12 con Alex)" : "no se pudo instalar (puede quedar estatica)");
+        } else {
+            Log("UT: ReportFrontendAudioEvent no resolvio (sin bloqueo 0x22 propio)");
+        }
+        // Alex-1.0.1: SI hook de CAEFrontendAudioEntity::AddAudioEvent
+        // (segundo bloqueo 0x22): misma compuerta que el anterior.
         uintptr_t fae = aml->GetSym(h, "_ZN22CAEFrontendAudioEntity13AddAudioEventEiff");
-        Log("UT: CAEFrontendAudioEntity::AddAudioEvent %s (sin hook propio: el bloqueo 0x22 es de Alex)", fae ? "existe" : "no resolvio");
+        if (fae) {
+            aml->Hook((void*)fae, (void*)UT_FrontendAddAudioEvent_hook, (void**)&ut_origFrontendAddAudio);
+            Log("UT: hook CAEFrontendAudioEntity::AddAudioEvent %s", ut_origFrontendAddAudio ? "ok (sin estatica 0x22 por la entidad)" : "no se pudo instalar (puede quedar estatica)");
+        } else {
+            Log("UT: CAEFrontendAudioEntity::AddAudioEvent no resolvio (sin segundo bloqueo 0x22)");
+        }
         // Alex-1.0.0: sin silenciar la nativa 12 (Alex la activa y la silencia).
         // v1.9.11 (Alex 1.8.4, RE2): menu Mixtape sin crash — el ctor de
         // RadioSelection de ALEX asigna radio_TPLAYER y luego los parches del menu.

@@ -1,4 +1,4 @@
-# VHud Radio Wheel Alex-1.0.0-beta — variante SAUserTracks (Alex)
+# VHud Radio Wheel Alex-1.0.1-beta — variante SAUserTracks (Alex)
 
 Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so).
 
@@ -6,13 +6,17 @@ Rueda de radio estilo GTA V para GTA SA Android 2.10 (AML .so).
 
 **Por qué delegar en Alex:** Alex es un reproductor externo completo (AMediaExtractor/MediaCodec + OpenSL, su propia playlist y su HUD) con 21 hooks que ya hacen todo lo necesario en la 12: activa Mixtape al entrar, bloquea la estática de resintonía (0x22) en los dos sitios, silencia la música nativa de la 12 y pone la textura del menú. VHudRadio **no vuelve a enganchar nada de eso** — enganchar dos veces lo mismo era el doble audio y la estática de la primera versión. El cambio a la 12 llama al StartRadio del juego y pasa por el hook de Alex; el nombre, la lista y el salto de pista se leen de su API exportada (`radio_local_*`).
 
+## Qué cambió en Alex-1.0.1 (estática al entrar a la 12)
+
+- **Sin estática al entrar a la 12.** DoStartRadio hace StopRadio ANTES de StartRadio(12) con Alex detectado (Alex solo lo hace en RetuneRadio y la rueda cambia por StartRadio, así la emisora anterior seguía sonando bajo la música de Alex), y los dos bloqueos 0x22 vuelven a instalarse en VHudRadio, tragando 0x22 solo con Alex detectado y en la 12 (Alex solo lo bloquea con su mixtape ya activo).
+
 ## Qué cambió en Alex-1.0.0 (respecto a la 2.0.36)
 
 - **La 12 suena con SAUserTracks 1.8.4 de Alex.** Sin reproductor propio, sin JPatch.
 - **Nombre y lista de la playlist DE Alex.** El nombre de la canción que suena sale de `radio_local_index` / `radio_local_name` de Alex, y la lista muestra su playlist en su orden real (incluido su shuffle). Si su reproductor aún no arrancó, la lista se forma escaneando sus carpetas.
 - **Salto de pista por Alex.** La flecha `>` llama a `radio_local_skip(player, +1)` (y hay reintento a los 2 s si la pista no cambió). Sin Alex, el respaldo es StopTrack como en la 2.0.
 - **Carpetas de música de Alex.** Las canciones van en `.../files/music` (datos del juego), `/storage/emulated/0/GTASA` o `/storage/emulated/0/Music/GTASA`. Formatos: MP3, WAV, OGG, FLAC, M4A.
-- **Sin doble hook.** VHudRadio no instala StartRadio, RetuneRadio, los bloqueos 0x22, StartTrackPlayback, PlayTrack, ni la textura radio_TPLAYER ni los parches del menú: todo eso lo hace Alex. Solo quedan la sincronía de EMISORA, los 2 parches principales de la 12 (idempotentes), el swipe y el ocultado de botones/HUD.
+- **Sin doble hook (salvo los 0x22, desde la 1.0.1).** VHudRadio no instala StartRadio, RetuneRadio, StartTrackPlayback, PlayTrack, ni la textura radio_TPLAYER ni los parches del menú: todo eso lo hace Alex. Los dos bloqueos 0x22 sí se instalan desde la 1.0.1, pero solo tragan 0x22 con Alex detectado y en la 12 (Alex solo los bloquea con su mixtape ya activo y la 0x22 al entrar se escapaba). Solo quedan la sincronía de EMISORA, los 2 parches principales de la 12 (idempotentes), el swipe y el ocultado de botones/HUD.
 - **Barra de progreso:** Alex traga la pista nativa, así que la posición/duración nativas pueden leer 0: la barra se oculta si no hay duración y no se inventa ningún progreso.
 
 ## Lo que ya NO hay en esta variante (lo tenía la original v1)
